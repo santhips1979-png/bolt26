@@ -63,8 +63,12 @@ function MoodTrackerPage() {
   
   const [viewMode, setViewMode] = useState<'entry' | 'analytics'>('entry');
   const [savedEntries, setSavedEntries] = useState<MoodEntry[]>([]);
-  const [mockAnalyticsData, setMockAnalyticsData] = useState<any[]>([]);
+  const [analyticsData, setAnalyticsData] = useState<any[]>([]);
   const [moodDistribution, setMoodDistribution] = useState<any[]>([]);
+  const [averageMood, setAverageMood] = useState(4.2);
+  const [averageSleep, setAverageSleep] = useState(7.5);
+  const [averageStress, setAverageStress] = useState('Low');
+  const [activeDaysPercentage, setActiveDaysPercentage] = useState(85);
 
   const moodOptions = [
     { value: 'happy', emoji: '😊', label: 'Happy', color: '#10B981' },
@@ -86,37 +90,117 @@ function MoodTrackerPage() {
 
   useEffect(() => {
     // Load saved entries from localStorage
-    const saved = localStorage.getItem('mindcare_mood_entries');
-    if (saved) {
-      setSavedEntries(JSON.parse(saved));
-      updateAnalyticsData(JSON.parse(saved));
-    }
+    const loadMoodData = () => {
+      const saved = localStorage.getItem('mindcare_mood_entries');
+      let entries = [];
+      
+      if (saved) {
+        entries = JSON.parse(saved);
+        setSavedEntries(entries);
+      }
+      
+      updateAnalyticsData(entries);
+    };
+    
+    loadMoodData();
+    
+    // Listen for storage changes to update in real-time
+    const handleStorageChange = () => {
+      loadMoodData();
+    };
+    
+    window.addEventListener('storage', handleStorageChange);
+    window.addEventListener('mindcare-data-updated', handleStorageChange);
+    
+    return () => {
+      window.removeEventListener('storage', handleStorageChange);
+      window.removeEventListener('mindcare-data-updated', handleStorageChange);
+    };
   }, []);
 
   const updateAnalyticsData = (entries: MoodEntry[]) => {
-    if (entries.length > 0) {
-      // Generate analytics data from real entries
-      const last7Days = entries.slice(-7).map((entry: any) => ({
+    if (entries.length === 0) {
+      // Set default values when no entries exist
+      setAnalyticsData([
+        { date: new Date().toISOString().split('T')[0], mood: 4.2, sleep: 7.5, stress: 2, energy: 6 }
+      ]);
+      setMoodDistribution([
+        { name: 'Excellent', value: 20, color: '#10B981' },
+        { name: 'Good', value: 30, color: '#3B82F6' },
+        { name: 'Neutral', value: 30, color: '#F59E0B' },
+        { name: 'Sad', value: 15, color: '#EF4444' },
+        { name: 'Very Sad', value: 5, color: '#DC2626' }
+      ]);
+      setAverageMood(4.2);
+      setAverageSleep(7.5);
+      setAverageStress('Low');
+      setActiveDaysPercentage(85);
+      return;
+    }
+
+    // Calculate real analytics from entries
+    const last7Days = entries.slice(-7).map((entry: any) => {
+      const stressValue = entry.stressLevel === 'Low' ? 2 : 
+                         entry.stressLevel === 'Medium' ? 5 : 8;
+      const energyValue = entry.energyLevel === 'High' ? 8 : 
+                         entry.energyLevel === 'Medium' ? 5 : 2;
+      
+      return {
         date: entry.date,
-        mood: entry.moodIntensity || 3,
+        mood: entry.moodIntensity || 5,
         sleep: entry.sleepHours || 7,
-        stress: entry.stressLevel === 'Low' ? 2 : entry.stressLevel === 'Medium' ? 5 : 8,
-        energy: entry.energyLevel === 'High' ? 8 : entry.energyLevel === 'Medium' ? 5 : 2
-      }));
-      setMockAnalyticsData(last7Days);
+        stress: stressValue,
+        energy: energyValue
+      };
+    });
+    
+    setAnalyticsData(last7Days);
 
-      // Calculate mood distribution from real data
-      const moodCounts = { excellent: 0, good: 0, neutral: 0, sad: 0, verySad: 0 };
-      entries.forEach((entry: any) => {
-        const mood = entry.moodIntensity || 3;
-        if (mood >= 9) moodCounts.excellent++;
-        else if (mood >= 7) moodCounts.good++;
-        else if (mood >= 5) moodCounts.neutral++;
-        else if (mood >= 3) moodCounts.sad++;
-        else moodCounts.verySad++;
-      });
+    // Calculate average mood from all entries
+    const totalMood = entries.reduce((sum: number, entry: any) => sum + (entry.moodIntensity || 5), 0);
+    const avgMood = entries.length > 0 ? totalMood / entries.length : 4.2;
+    setAverageMood(Number(avgMood.toFixed(1)));
 
-      const total = entries.length;
+    // Calculate average sleep from all entries
+    const totalSleep = entries.reduce((sum: number, entry: any) => sum + (entry.sleepHours || 7), 0);
+    const avgSleep = entries.length > 0 ? totalSleep / entries.length : 7.5;
+    setAverageSleep(Number(avgSleep.toFixed(1)));
+
+    // Calculate most common stress level
+    const stressLevels = entries.map((entry: any) => entry.stressLevel || 'Medium');
+    const stressCount = { Low: 0, Medium: 0, High: 0 };
+    stressLevels.forEach((level: string) => {
+      if (level in stressCount) {
+        stressCount[level as keyof typeof stressCount]++;
+      }
+    });
+    const mostCommonStress = Object.entries(stressCount).reduce((a, b) => 
+      stressCount[a[0] as keyof typeof stressCount] > stressCount[b[0] as keyof typeof stressCount] ? a : b
+    )[0];
+    setAverageStress(mostCommonStress);
+
+    // Calculate active days percentage (entries in last 30 days)
+    const thirtyDaysAgo = new Date();
+    thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
+    const recentEntries = entries.filter((entry: any) => 
+      new Date(entry.date) >= thirtyDaysAgo
+    );
+    const activeDays = Math.min(100, Math.round((recentEntries.length / 30) * 100));
+    setActiveDaysPercentage(activeDays);
+
+    // Calculate mood distribution from real data
+    const moodCounts = { excellent: 0, good: 0, neutral: 0, sad: 0, verySad: 0 };
+    entries.forEach((entry: any) => {
+      const mood = entry.moodIntensity || 5;
+      if (mood >= 9) moodCounts.excellent++;
+      else if (mood >= 7) moodCounts.good++;
+      else if (mood >= 5) moodCounts.neutral++;
+      else if (mood >= 3) moodCounts.sad++;
+      else moodCounts.verySad++;
+    });
+
+    const total = entries.length;
+    if (total > 0) {
       setMoodDistribution([
         { name: 'Excellent', value: Math.round((moodCounts.excellent / total) * 100), color: '#10B981' },
         { name: 'Good', value: Math.round((moodCounts.good / total) * 100), color: '#3B82F6' },
@@ -125,10 +209,7 @@ function MoodTrackerPage() {
         { name: 'Very Sad', value: Math.round((moodCounts.verySad / total) * 100), color: '#DC2626' }
       ]);
     } else {
-      // Default data
-      setMockAnalyticsData([
-        { date: new Date().toISOString().split('T')[0], mood: 3, sleep: 7, stress: 4, energy: 6 }
-      ]);
+      // Default distribution when no entries
       setMoodDistribution([
         { name: 'Excellent', value: 20, color: '#10B981' },
         { name: 'Good', value: 30, color: '#3B82F6' },
@@ -138,6 +219,7 @@ function MoodTrackerPage() {
       ]);
     }
   };
+  
   const handleInputChange = (field: string, value: any) => {
     setCurrentEntry(prev => ({ ...prev, [field]: value }));
   };
@@ -157,8 +239,10 @@ function MoodTrackerPage() {
       return;
     }
 
-    const newEntry: MoodEntry = {
+    // Add user ID to the entry for proper filtering
+    const newEntry: MoodEntry & { userId?: string } = {
       id: Date.now().toString(),
+      userId: user?.id, // Add user ID for filtering
       ...currentEntry as MoodEntry
     };
 
@@ -169,7 +253,7 @@ function MoodTrackerPage() {
     // Update streak
     updateStreak();
     
-    // Update analytics data
+    // Update analytics data immediately
     updateAnalyticsData(updatedEntries);
     
     // Dispatch custom event for real-time updates
@@ -812,10 +896,10 @@ function MoodTrackerPage() {
               {/* Analytics Overview */}
               <div className="grid md:grid-cols-4 gap-6">
                 {[
-                  { title: 'Average Mood', value: '4.2/5', icon: Heart, color: 'from-pink-500 to-rose-500' },
-                  { title: 'Sleep Quality', value: '7.5h', icon: Moon, color: 'from-blue-500 to-indigo-500' },
-                  { title: 'Stress Level', value: 'Low', icon: Target, color: 'from-green-500 to-teal-500' },
-                  { title: 'Active Days', value: '85%', icon: Activity, color: 'from-orange-500 to-red-500' }
+                  { title: 'Average Mood', value: `${averageMood}/10`, icon: Heart, color: 'from-pink-500 to-rose-500' },
+                  { title: 'Sleep Quality', value: `${averageSleep}h`, icon: Moon, color: 'from-blue-500 to-indigo-500' },
+                  { title: 'Stress Level', value: averageStress, icon: Target, color: 'from-green-500 to-teal-500' },
+                  { title: 'Active Days', value: `${activeDaysPercentage}%`, icon: Activity, color: 'from-orange-500 to-red-500' }
                 ].map((stat, index) => (
                   <motion.div
                     key={index}
@@ -861,10 +945,10 @@ function MoodTrackerPage() {
                   <h3 className={`text-xl font-semibold mb-6 ${
                     theme === 'dark' ? 'text-white' : 'text-gray-800'
                   }`}>
-                    Mood Trends (7 Days)
+                    Mood Trends ({analyticsData.length} Days)
                   </h3>
                   <ResponsiveContainer width="100%" height={300}>
-                    <LineChart data={mockAnalyticsData}>
+                    <LineChart data={analyticsData}>
                       <CartesianGrid strokeDasharray="3 3" stroke={theme === 'dark' ? '#374151' : '#E5E7EB'} />
                       <XAxis 
                         dataKey="date" 
@@ -875,7 +959,7 @@ function MoodTrackerPage() {
                       <YAxis 
                         stroke={theme === 'dark' ? '#9CA3AF' : '#6B7280'}
                         fontSize={12}
-                        domain={[1, 5]}
+                        domain={[1, 10]}
                       />
                       <Tooltip 
                         contentStyle={{
@@ -892,6 +976,7 @@ function MoodTrackerPage() {
                         strokeWidth={3}
                         dot={{ fill: '#8B5CF6', strokeWidth: 2, r: 4 }}
                         activeDot={{ r: 6, stroke: '#8B5CF6', strokeWidth: 2 }}
+                        name="Mood (1-10)"
                       />
                     </LineChart>
                   </ResponsiveContainer>
@@ -952,10 +1037,10 @@ function MoodTrackerPage() {
                 <h3 className={`text-xl font-semibold mb-6 ${
                   theme === 'dark' ? 'text-white' : 'text-gray-800'
                 }`}>
-                  Sleep vs Mood Correlation
+                  Sleep vs Mood Correlation ({analyticsData.length} Days)
                 </h3>
                 <ResponsiveContainer width="100%" height={300}>
-                  <AreaChart data={mockAnalyticsData}>
+                  <AreaChart data={analyticsData}>
                     <CartesianGrid strokeDasharray="3 3" stroke={theme === 'dark' ? '#374151' : '#E5E7EB'} />
                     <XAxis 
                       dataKey="date" 
@@ -975,6 +1060,7 @@ function MoodTrackerPage() {
                         color: theme === 'dark' ? '#FFFFFF' : '#000000'
                       }}
                     />
+                    <Legend />
                     <Area 
                       type="monotone" 
                       dataKey="sleep" 
@@ -982,6 +1068,7 @@ function MoodTrackerPage() {
                       stroke="#3B82F6" 
                       fill="#3B82F6"
                       fillOpacity={0.3}
+                      name="Sleep Hours"
                     />
                     <Area 
                       type="monotone" 
@@ -990,6 +1077,7 @@ function MoodTrackerPage() {
                       stroke="#8B5CF6" 
                       fill="#8B5CF6"
                       fillOpacity={0.3}
+                      name="Mood Level"
                     />
                   </AreaChart>
                 </ResponsiveContainer>
@@ -1018,7 +1106,10 @@ function MoodTrackerPage() {
                     <p className={`text-sm ${
                       theme === 'dark' ? 'text-green-300' : 'text-green-700'
                     }`}>
-                      Your mood tends to be higher on days when you get 8+ hours of sleep and engage in physical activity.
+                      {savedEntries.length > 0 ? 
+                        `Based on your ${savedEntries.length} entries, your mood averages ${averageMood}/10 with ${averageSleep}h of sleep.` :
+                        'Start tracking your mood to discover personalized patterns and insights.'
+                      }
                     </p>
                   </div>
                   <div className={`p-4 rounded-xl ${
@@ -1028,7 +1119,14 @@ function MoodTrackerPage() {
                     <p className={`text-sm ${
                       theme === 'dark' ? 'text-blue-300' : 'text-blue-700'
                     }`}>
-                      Try to maintain a consistent sleep schedule and incorporate 30 minutes of exercise daily for better mood stability.
+                      {savedEntries.length > 2 ? 
+                        `Your stress level is typically ${averageStress.toLowerCase()}. ${
+                          averageSleep < 7 ? 'Consider increasing sleep to 7-9 hours for better mood stability.' :
+                          averageMood < 6 ? 'Try incorporating more positive activities into your daily routine.' :
+                          'Keep up the great work! Your mood patterns show positive trends.'
+                        }` :
+                        'Track your mood for a few more days to receive personalized recommendations.'
+                      }
                     </p>
                   </div>
                 </div>
